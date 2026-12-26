@@ -5,18 +5,18 @@
 ## Mục lục
 
 - [1. Tính năng chính](#1-tính-năng-chính)
-- [2. Yêu cầu](#2-yêu-cầu)
-- [3. Cài đặt và chạy](#3-cài-đặt-và-chạy)
+- [2. Công nghệ sử dụng](#2-công-nghệ-sử-dụng)
+- [3. Yêu cầu](#3-yêu-cầu)
+- [4. Cài đặt và chạy](#4-cài-đặt-và-chạy)
     - [Tạo tài khoản quản trị đầu tiên](#tạo-tài-khoản-quản-trị-đầu-tiên)
     - [Cấu hình email](#cấu-hình-email)
     - [Chạy trong các lần tiếp theo](#chạy-trong-các-lần-tiếp-theo)
-    - [Chạy trong các lần tiếp theo](#chạy-trong-các-lần-tiếp-theo)
-- [4. Hướng dẫn sử dụng](#4-hướng-dẫn-sử-dụng)
-- [5. Cấu trúc thư mục](#5-cấu-trúc-thư-mục)
+- [5. Hướng dẫn sử dụng](#5-hướng-dẫn-sử-dụng)
+- [6. Cấu trúc thư mục](#6-cấu-trúc-thư-mục)
     - [Thư mục chính](#thư-mục-chính)
     - [Mô hình MVC](#mô-hình-mvc)
-- [6. Kiểm thử](#6-kiểm-thử)
-- [7. Lỗi thường gặp](#7-lỗi-thường-gặp)
+- [7. Kiểm thử](#7-kiểm-thử)
+- [8. Lỗi thường gặp](#8-lỗi-thường-gặp)
 
 ## 1. Tính năng chính
 
@@ -28,14 +28,25 @@
 
 Suất nhượng công khai được ghép theo thứ tự chờ FIFO. Khi nhượng thành công, hệ thống vô hiệu hóa QR cũ và cấp mã mới cho người nhận.
 
-## 2. Yêu cầu
+## 2. Công nghệ sử dụng
+
+| **Component** | **Technology** |
+| --- | --- |
+| Backend | PHP 8.3+, Laravel 13, Eloquent ORM |
+| Frontend | Blade, Bootstrap 5, CSS, JavaScript |
+| Database | MySQL/MariaDB, SQLite |
+| Build Tools | Vite 8, Composer, npm |
+| Libraries | `qrcode`, `html5-qrcode`, OpenSpout |
+| Testing | PHPUnit |
+
+## 3. Yêu cầu
 
 - **PHP 8.3 trở lên** và Composer 2. Dự án dùng **Laravel 13**.
 - **MySQL hoặc MariaDB** và trình khách `mysql` có trong PATH.
 - **Node.js 22.12 trở lên trong dòng 22 LTS** và npm để build tài nguyên giao diện bằng Vite.
 - Để quét QR bằng camera, truy cập qua `localhost` hoặc HTTPS và cấp quyền camera cho trình duyệt.
 
-## 3. Cài đặt và chạy
+## 4. Cài đặt và chạy
 
 ### Bước 1. Kiểm tra công cụ
 
@@ -163,7 +174,7 @@ Chạy `php artisan config:clear` sau khi sửa `.env`. Để kiểm tra, mở *
 - Dùng `php artisan schedule:work` nếu muốn tác vụ đánh dấu No-show chạy định kỳ khi không có người mở trang.
 - Khi công khai demo, dùng HTTPS, `APP_ENV=production`, `APP_DEBUG=false` và trỏ web server đến thư mục `public/`.
 
-## 4. Hướng dẫn sử dụng
+## 5. Hướng dẫn sử dụng
 
 1. Đăng nhập bằng tài khoản **Bếp** để lập thực đơn và gửi duyệt.
 2. Dùng tài khoản **Quản trị viên** để duyệt thực đơn và tạo tài khoản theo vai trò cần thử.
@@ -171,7 +182,7 @@ Chạy `php artisan config:clear` sau khi sửa `.env`. Để kiểm tra, mở *
 4. Khi đến giờ phát suất, Nhân viên mở mã QR. Bếp quét, đối chiếu thông tin và xác nhận phát suất.
 5. Mở **Báo cáo** để xem số suất đã chốt, đã nhận và vắng mặt theo thời gian, phòng ban hoặc nhân viên.
 
-## 5. Cấu trúc thư mục
+## 6. Cấu trúc thư mục
 
 ### Thư mục chính
 
@@ -204,7 +215,7 @@ Dự án dùng **Laravel MVC**, với lớp **Service** để tổ chức các q
 
 Ví dụ, khi nhân viên đăng ký suất, route `employee.meals.store` kiểm tra quyền. `MealRegistrationRequest` kiểm tra dữ liệu gửi lên, rồi `MealController` gọi `MealRegistrationService` để kiểm tra điều kiện và lưu suất qua Eloquent vào MySQL. Controller chuyển người dùng về trang trước kèm thông báo kết quả.
 
-## 6. Kiểm thử
+## 7. Kiểm thử
 
 Bật extension `pdo_sqlite` và chạy:
 
@@ -214,7 +225,7 @@ php artisan test --compact
 
 Bộ test dùng schema SQLite trong bộ nhớ, tách khỏi database MySQL/MariaDB của ứng dụng.
 
-## 7. Lỗi thường gặp
+## 8. Lỗi thường gặp
 
 | Hiện tượng                                         | Cách xử lý                                                                                    |
 | -------------------------------------------------- | --------------------------------------------------------------------------------------------- |
