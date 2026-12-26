@@ -8,6 +8,7 @@
     @endphp
 
     <div class="portal-page {{ $isKitchen ? 'portal-page--kitchen' : '' }}" data-list-filter>
+        @include('layouts.partials.page-tabs', ['set' => 'account'])
         <header class="portal-header">
             <div class="portal-header-main">
                 <div class="portal-header-avatar">
@@ -52,21 +53,12 @@
         </div>
 
         <section class="card portal-panel">
-            <div class="card-header portal-panel-heading">
-                <div class="portal-panel-heading-title">
-                    <span class="portal-panel-icon"><i class="bi bi-card-text"></i></span>
-                    <span>
-                        <strong>Danh sách thông báo</strong>
-                        <small>Tổng cộng {{ $notifications->count() }} thông báo</small>
-                    </span>
-                </div>
-            </div>
             <div class="list-group list-group-flush">
                 @forelse ($notifications as $notification)
                     <form method="POST" action="{{ route('notifications.open') }}" class="list-group-item p-0 {{ $notification->is_read ? '' : 'bg-primary-subtle bg-opacity-25' }}" data-filter-item data-filter-read="{{ $notification->is_read ? 'read' : 'unread' }}">
                         @csrf
                         <input type="hidden" name="notification_id" value="{{ $notification->id }}">
-                        <button type="submit" class="notification-inbox-link w-100 border-0 bg-transparent p-3 text-start">
+                        <button type="submit" class="notification-inbox-link w-100 border-0 bg-transparent p-3 text-start" data-notification-detail data-read-url="{{ route('notifications.read') }}" data-title="{{ $notification->title }}" data-message="{{ $notification->message }}" data-created-at="{{ $notification->created_at?->format('d/m/Y H:i') }}">
                             <span class="d-flex justify-content-between align-items-start gap-3 flex-wrap">
                                 <span>
                                     <span class="d-flex align-items-center gap-2 mb-1">

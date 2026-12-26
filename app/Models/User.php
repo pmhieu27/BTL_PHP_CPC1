@@ -26,6 +26,30 @@ class User extends Authenticatable
 
     public const STATUS_LOCKED = 'locked';
 
+    public const STATUS_PENDING = 'pending';
+
+    /** Danh sách vị trí công việc để chọn khi tạo/cập nhật tài khoản (bắt buộc chọn từ danh sách). */
+    public const JOB_TITLES = [
+        'Giám đốc',
+        'Phó giám đốc',
+        'Hành chính - Kế toán',
+        'Nhân sự',
+        'Kinh doanh',
+        'Kiểm nghiệm - Chất lượng',
+        'Nhân viên xưởng - kho',
+        'Nhân viên bếp',
+        'Bảo vệ',
+        'IT',
+        'Khác',
+    ];
+
+    /** Vai trò có thể chọn khi tạo/cập nhật tài khoản (UC-2.5, UC-2.7). */
+    public const ASSIGNABLE_ROLES = [
+        self::ROLE_EMPLOYEE => 'Nhân viên',
+        self::ROLE_KITCHEN => 'Bếp + Nhân viên',
+        self::ROLE_ADMIN => 'Admin + Nhân viên',
+    ];
+
     protected $fillable = [
         'employee_code',
         'full_name',
@@ -36,6 +60,12 @@ class User extends Authenticatable
         'email',
         'password',
         'phone',
+        'personal_email',
+        'job_title',
+        'must_change_password',
+        'initial_password_expires_at',
+        'password_change_failed_attempts',
+        'password_change_locked_until',
     ];
 
     protected $hidden = [
@@ -47,6 +77,10 @@ class User extends Authenticatable
     {
         return [
             'login_lock_until' => 'datetime',
+            'must_change_password' => 'boolean',
+            'initial_password_expires_at' => 'datetime',
+            'password_change_failed_attempts' => 'integer',
+            'password_change_locked_until' => 'datetime',
         ];
     }
 
@@ -70,6 +104,34 @@ class User extends Authenticatable
         $normalizedRoles = array_map($normalize, $roles);
 
         return in_array($normalize((string) $this->role), $normalizedRoles, true);
+    }
+
+    /** Bếp và Admin được cấp thêm quyền nghiệp vụ Nhân viên (TKH03). */
+    public function canUseEmployeeFeatures(): bool
+    {
+        return $this->hasRole(self::ROLE_EMPLOYEE, self::ROLE_KITCHEN, self::ROLE_ADMIN, self::ROLE_ADMIN_LIMITED);
+    }
+
+    public function roleLabel(): string
+    {
+        return match (true) {
+            $this->hasRole(self::ROLE_ADMIN) => 'Admin + Nhân viên',
+            $this->hasRole(self::ROLE_ADMIN_LIMITED) => 'Admin (giới hạn) + Nhân viên',
+            $this->hasRole(self::ROLE_KITCHEN) => 'Bếp + Nhân viên',
+            default => 'Nhân viên',
+        };
+    }
+
+    public function usesInitialPassword(): bool
+    {
+        return (bool) $this->must_change_password;
+    }
+
+    public function initialPasswordExpired(): bool
+    {
+        return $this->usesInitialPassword()
+            && $this->initial_password_expires_at !== null
+            && now()->greaterThanOrEqualTo($this->initial_password_expires_at);
     }
 
     public function isLocked(): bool

@@ -8,11 +8,12 @@
         $displayName = $user->full_name ?: $user->email;
         $employeeCode = $user->employee_code ?: 'Chưa cập nhật mã NV';
         $cutoffTime = $registrationCutoff;
-        $regDays = (int) config('qlba.meal_registration_days', 7);
+        $regDays = (int) $registrationOpenDays;
         $employeePageTitles = [
-            'overview' => 'Tổng quan',
+            // Bếp/Admin mở trang này từ nhóm "Nghiệp vụ nhân viên" nên ghi rõ là tổng quan cá nhân.
+            'overview' => auth()->user()->hasRole('kitchen_staff', 'admin', 'admin_limited') ? 'Tổng quan cá nhân' : 'Tổng quan',
             'menu' => 'Thực đơn & đăng ký suất ăn',
-            'complaints' => 'Góp ý / khiếu nại',
+            'complaints' => 'Phản hồi của tôi',
             'notices' => 'Thông báo bảng tin',
             'transfers' => 'Nhượng suất & chờ',
         ];
@@ -20,17 +21,8 @@
         $defaultRegDate = $isPastTodayCutoff ? today()->addDay()->toDateString() : today()->toDateString();
         $maxRegDate = today()->addDays($regDays)->toDateString();
 
-        $weekStart = today()->startOfWeek();
-        $weekDays = collect();
-        foreach (range(0, 6) as $offset) {
-            $date = $weekStart->copy()->addDays($offset);
-            $weekDays->push([
-                'date' => $date,
-                'weekday' => $date->dayOfWeekIso === 7 ? 'CN' : 'T'.($date->dayOfWeekIso + 1),
-                'meals' => $meals->filter(fn ($meal) => $meal->serve_date->isSameDay($date))
-                    ->merge($mealHistory->filter(fn ($meal) => $meal->serve_date->isSameDay($date))),
-            ]);
-        }
+        $weekStart = $overviewWeekStart;
+        $weekDays = $overviewDays;
 
         $mealTypeLabels = [
             'lunch' => 'Bữa trưa',
@@ -38,8 +30,9 @@
         $mealStatusLabels = [
             'registered' => 'Đã đăng ký',
             'checked_in' => 'Đã check-in',
-            'no_show' => 'Vắng mặt',
+            'no_show' => 'No-show',
             'cancelled' => 'Đã hủy',
+            'transferred' => 'Đã nhượng',
         ];
         $mealStatusClasses = [
             'registered' => 'text-bg-primary',
@@ -60,9 +53,9 @@
             'rejected' => 'text-bg-danger',
         ];
         $complaintStatusLabels = [
-            'pending' => 'Chờ bộ phận bếp xử lý',
-            'escalated_admin' => 'Chuyển Admin xử lý',
-            'resolved' => 'Đã giải quyết',
+            'pending' => 'Chờ xử lý',
+            'escalated_admin' => 'Chờ Admin',
+            'resolved' => 'Đã xử lý',
         ];
         $complaintStatusClasses = [
             'pending' => 'text-bg-warning',
@@ -72,6 +65,9 @@
     @endphp
 
     <div class="portal-page employee-dashboard" data-list-filter>
+        @if ($screen === 'menu')
+            @include('layouts.partials.page-tabs', ['set' => 'my-meals'])
+        @endif
         <header class="portal-header">
             <div class="portal-header-main">
                 <div class="portal-header-avatar">
@@ -112,7 +108,7 @@
             @foreach ([
                 ['label' => 'Đăng ký tháng '.now()->format('m/Y'), 'value' => $monthlyStats['registered'], 'icon' => 'bi-calendar2-check', 'color' => 'blue'],
                 ['label' => 'Đã check-in', 'value' => $monthlyStats['checkedIn'], 'icon' => 'bi-check2-circle', 'color' => 'green'],
-                ['label' => 'Vắng mặt (no-show)', 'value' => $monthlyStats['noShow'], 'icon' => 'bi-calendar-x', 'color' => 'red'],
+                ['label' => 'No-show', 'value' => $monthlyStats['noShow'], 'icon' => 'bi-calendar-x', 'color' => 'red'],
                 ['label' => 'Đã hủy suất', 'value' => $monthlyStats['cancelled'], 'icon' => 'bi-x-circle', 'color' => 'slate'],
             ] as $stat)
                 <article class="portal-kpi-card portal-kpi-{{ $stat['color'] }}">
@@ -127,48 +123,66 @@
 
         <section class="employee-week-strip mb-4" aria-label="Tình trạng đăng ký trong tuần">
             <div class="employee-week-strip-heading">
-                <strong><i class="bi bi-calendar-week me-2 text-primary"></i>Lịch suất ăn tuần này</strong>
+                <strong><i class="bi bi-calendar-week me-2 text-primary"></i>Lịch suất ăn {{ $weekStart->isSameWeek(today()) ? 'tuần này' : 'tuần' }}</strong>
                 <span class="small text-muted">{{ $weekStart->format('d/m') }} – {{ $weekStart->copy()->addDays(6)->format('d/m/Y') }}</span>
+                <div class="employee-week-nav">
+                    <a class="btn btn-sm btn-outline-secondary" href="{{ route('employee.dashboard', ['week' => $weekStart->copy()->subWeek()->toDateString()]) }}" aria-label="Tuần trước" title="Tuần trước"><i class="bi bi-chevron-left"></i></a>
+                    <a class="btn btn-sm btn-outline-primary" href="{{ route('employee.dashboard') }}">Tuần này</a>
+                    <a class="btn btn-sm btn-outline-secondary" href="{{ route('employee.dashboard', ['week' => $weekStart->copy()->addWeek()->toDateString()]) }}" aria-label="Tuần sau" title="Tuần sau"><i class="bi bi-chevron-right"></i></a>
+                </div>
             </div>
             <div class="employee-week-days">
                 @foreach ($weekDays as $weekDay)
                     @php
                         $date = $weekDay['date'];
-                        $dayMeals = $weekDay['meals'];
-                        $activeMeal = $dayMeals->first(fn ($meal) => in_array($meal->status, ['registered', 'checked_in'], true));
-                        $hasCheckedIn = $dayMeals->contains(fn ($meal) => $meal->status === 'checked_in');
-                        $hasNoShow = $dayMeals->contains(fn ($meal) => $meal->status === 'no_show');
-                        $hasCancelledMeal = $dayMeals->contains(fn ($meal) => $meal->status === 'cancelled');
-
-                        if ($hasCheckedIn) {
-                            $dayStatus = 'Đã check-in';
-                            $statusBadgeClass = 'employee-week-status--checked';
-                        } elseif ($activeMeal) {
-                            $dayStatus = $mealTypeLabels[$activeMeal->meal_type] ?? 'Đã đăng ký';
-                            $statusBadgeClass = 'employee-week-status--active';
-                        } elseif ($hasNoShow) {
-                            $dayStatus = 'Vắng mặt';
-                            $statusBadgeClass = 'employee-week-status--noshow';
-                        } elseif ($hasCancelledMeal) {
-                            $dayStatus = 'Đã hủy';
-                            $statusBadgeClass = 'employee-week-status--cancelled';
-                        } elseif ($date->lt(today())) {
-                            $dayStatus = 'Đã qua';
-                            $statusBadgeClass = 'employee-week-status--idle';
-                        } else {
-                            $dayStatus = 'Chưa đặt';
-                            $statusBadgeClass = 'employee-week-status--idle';
-                        }
-
+                        $dayMeal = $weekDay['meal'];
+                        [$dayStatus, $statusBadgeClass] = match ($dayMeal?->status) {
+                            'checked_in' => ['Đã check-in', 'employee-week-status--checked'],
+                            'registered' => ['Bữa trưa', 'employee-week-status--active'],
+                            'no_show' => ['No-show', 'employee-week-status--noshow'],
+                            'transferred' => ['Đã nhượng', 'employee-week-status--cancelled'],
+                            'cancelled' => ['Đã hủy', 'employee-week-status--cancelled'],
+                            default => [$date->lt(today()) ? 'Đã qua' : 'Chưa đặt', 'employee-week-status--idle'],
+                        };
                     @endphp
-                    <div class="employee-week-day {{ $date->isToday() ? 'is-today' : '' }}">
-                        <span class="employee-week-label">{{ $weekDay['weekday'] }}</span>
+                    <button type="button" class="employee-week-day {{ $date->isToday() ? 'is-today' : '' }}" data-bs-toggle="collapse" data-bs-target="#overview-day-{{ $date->format('Ymd') }}" aria-expanded="false" aria-controls="overview-day-{{ $date->format('Ymd') }}" title="Xem suất ăn {{ \App\Support\VnDate::label($date) }}">
+                        <span class="employee-week-label">{{ \App\Support\VnDate::short($date) }}</span>
                         <strong class="employee-week-num">{{ $date->format('d') }}</strong>
                         <span class="employee-week-status {{ $statusBadgeClass }}">{{ $dayStatus }}</span>
+                    </button>
+                @endforeach
+            </div>
+            <div id="overview-day-details">
+                @foreach ($weekDays as $weekDay)
+                    @php
+                        $date = $weekDay['date'];
+                        $dayMeal = $weekDay['meal'];
+                        $detail = $dayMeal ? ($mealDetails[$dayMeal->id] ?? null) : null;
+                    @endphp
+                    <div class="collapse" id="overview-day-{{ $date->format('Ymd') }}" data-bs-parent="#overview-day-details">
+                        <section class="border rounded-3 p-3 mt-3" aria-label="Suất ăn ngày {{ $date->format('d/m/Y') }}">
+                            <h3 class="h6 mb-3">Suất ăn của tôi · {{ \App\Support\VnDate::label($date) }}</h3>
+                            @if ($dayMeal)
+                                <div class="d-flex flex-wrap align-items-center gap-2 mb-3">
+                                    <strong>Bữa trưa</strong>
+                                    <span class="badge {{ $mealStatusClasses[$dayMeal->status] ?? 'text-bg-info' }}">{{ $mealStatusLabels[$dayMeal->status] ?? $dayMeal->status }}</span>
+                                    <span class="text-muted small">{{ $dayMeal->source === 'transfer' ? 'Nhận từ nhượng suất' : 'Tự đăng ký' }}</span>
+                                </div>
+                                <p class="pre-line">{{ $detail['dishes'] ?? 'Chưa có thực đơn được công bố cho ngày này.' }}</p>
+                                <div class="d-flex flex-wrap gap-2 align-items-start">
+                                    @include('meals.partials.meal-actions', ['meal' => $dayMeal, 'prefix' => 'overview'])
+                                    <button class="btn btn-sm btn-outline-secondary" type="button" data-bs-toggle="modal" data-bs-target="#overview-detail-{{ $dayMeal->id }}">Chi tiết suất ăn</button>
+                                </div>
+                            @else
+                                <p class="text-muted">Bạn chưa có suất ăn cho ngày này.</p>
+                                <a class="btn btn-sm btn-outline-primary" href="{{ route('employee.screens.show', ['screen' => 'menu', 'date' => $date->toDateString()]) }}">Xem thực đơn và đăng ký</a>
+                            @endif
+                        </section>
                     </div>
                 @endforeach
             </div>
         </section>
+        @include('meals.partials.meal-modals', ['modalMeals' => $modalMeals, 'mealDetails' => $mealDetails, 'prefix' => 'overview'])
         @endif
 
         <div class="row g-4 align-items-start">
@@ -180,18 +194,19 @@
                             <span class="portal-panel-icon"><i class="bi bi-journal-richtext"></i></span>
                             <span>
                                 <strong>Lịch thực đơn</strong>
-                                <small>{{ $menuRangeStart->format('d/m/Y') }} – {{ $menuRangeEnd->format('d/m/Y') }} · Chọn ngày riêng hoặc xem cả tuần</small>
+                                <small>{{ $menuRangeStart->format('d/m/Y') }} – {{ $menuRangeEnd->format('d/m/Y') }}</small>
                             </span>
                         </div>
-                        @if ($menus->isNotEmpty())
-                            <span class="badge rounded-pill text-bg-primary">{{ $menus->count() }} ngày có thực đơn</span>
-                        @endif
+                        <span class="badge rounded-pill text-bg-primary">{{ $menus->count() }} ngày có thực đơn</span>
                     </div>
                     <div class="card-body">
                         <div class="d-flex flex-wrap align-items-end justify-content-between gap-3 mb-3 menu-calendar-controls">
                             <form method="GET" action="{{ route('employee.screens.show', 'menu') }}" class="d-flex flex-wrap align-items-end gap-2">
                                 <div><label class="form-label small mb-1" for="menu_selected_date">Xem một ngày</label><input class="form-control form-control-sm" id="menu_selected_date" type="date" name="date" value="{{ request()->query('date') }}" required></div>
                                 <button class="btn btn-sm btn-outline-primary" type="submit">Xem ngày</button>
+                                @if (request()->filled('date'))
+                                    <a class="btn btn-sm btn-outline-secondary" href="{{ route('employee.screens.show', ['screen' => 'menu', 'week' => request()->query('date')]) }}">Bỏ chọn ngày</a>
+                                @endif
                             </form>
                             <div class="d-flex gap-2">
                                 <a class="btn btn-sm btn-outline-secondary" href="{{ route('employee.screens.show', ['screen' => 'menu', 'week' => $menuRangeStart->copy()->subWeek()->toDateString()]) }}"><i class="bi bi-chevron-left me-1"></i>Tuần trước</a>
@@ -199,80 +214,87 @@
                                 <a class="btn btn-sm btn-outline-secondary" href="{{ route('employee.screens.show', ['screen' => 'menu', 'week' => $menuRangeStart->copy()->addWeek()->toDateString()]) }}">Tuần sau<i class="bi bi-chevron-right ms-1"></i></a>
                             </div>
                         </div>
-                        @if ($menus->isNotEmpty())
-                            <div class="menu-day-tabs" role="tablist" aria-label="Chọn ngày xem thực đơn">
-                                @foreach ($menus as $menu)
-                                    @php
-                                        $menuDate = $menu->serve_date;
-                                        $weekdayShort = $menuDate->dayOfWeekIso === 7 ? 'CN' : 'T'.($menuDate->dayOfWeekIso + 1);
-                                    @endphp
-                                    <button
-                                        type="button"
-                                        class="menu-day-tab {{ $loop->first ? 'active' : '' }}"
-                                        data-menu-tab="{{ $menuDate->toDateString() }}"
-                                        role="tab"
-                                        aria-selected="{{ $loop->first ? 'true' : 'false' }}"
-                                    >
-                                        <span>{{ $menuDate->isToday() ? 'Hôm nay' : $weekdayShort }}</span>
-                                        <strong>{{ $menuDate->format('d/m') }}</strong>
-                                    </button>
-                                @endforeach
-                            </div>
-
-                            @foreach ($menus as $menu)
+                        @php
+                            // Mặc định chọn hôm nay nếu nằm trong tuần đang xem; ngược lại chọn ngày đầu.
+                            $activeMenuDate = ($menuDays->first(fn ($day) => $day['date']->isToday()) ?? $menuDays->first())['date']->toDateString();
+                        @endphp
+                        <div class="menu-day-tabs" role="tablist" aria-label="Chọn ngày xem thực đơn">
+                            @foreach ($menuDays as $menuDay)
                                 @php
-                                    $menuDate = $menu->serve_date;
-                                    $dateStr = $menuDate->toDateString();
-                                    $existingMeal = $meals->first(fn ($meal) => $meal->serve_date->toDateString() === $dateStr);
-                                    $canRegister = $dateStr <= $maxRegDate && now()->lte($menuDate->copy()->setTimeFromTimeString($cutoffTime));
+                                    $menuDate = $menuDay['date'];
+                                    $tabMeal = $menuDay['meal'];
+                                    $isRegisteredDay = $tabMeal && in_array($tabMeal->status, ['registered', 'checked_in'], true);
+                                    $isActiveTab = $menuDate->toDateString() === $activeMenuDate;
                                 @endphp
-                                <div class="menu-day-panel {{ $loop->first ? '' : 'd-none' }}" data-menu-panel="{{ $dateStr }}">
-                                    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
-                                        <div class="d-flex align-items-center gap-2">
-                                            <span class="fw-bold">{{ $menuDate->translatedFormat('l, d/m/Y') }}</span>
-                                            <span class="badge {{ $menuStatusClasses[$menu->status] ?? 'text-bg-secondary' }}">
-                                                {{ $menuStatusLabels[$menu->status] ?? $menu->status }}
-                                            </span>
-                                        </div>
-                                        @if ($existingMeal)
-                                            <a class="btn btn-sm btn-outline-success" href="#upcoming-meals">{{ $existingMeal->status === 'checked_in' ? 'Đã check-in' : 'Đã đăng ký · Xem suất ăn' }}</a>
-                                        @elseif ($canRegister)
-                                            <form method="POST" action="{{ route('employee.meals.store') }}">
-                                                @csrf
-                                                <input type="hidden" name="meal_date" value="{{ $dateStr }}">
-                                                <input type="hidden" name="meal_type" value="lunch">
-                                                <button class="btn btn-sm btn-primary" type="submit"><i class="bi bi-calendar-plus me-1"></i>Đăng ký ngày này</button>
-                                            </form>
-                                        @else
-                                            <span class="text-muted small">{{ $dateStr > $maxRegDate ? 'Chưa mở đăng ký' : 'Đã hết hạn đăng ký' }}</span>
-                                        @endif
-                                    </div>
+                                <button type="button" class="menu-day-tab {{ $isActiveTab ? 'active' : '' }} {{ $isRegisteredDay ? 'is-registered' : '' }}" data-menu-tab="{{ $menuDate->toDateString() }}" role="tab" aria-selected="{{ $isActiveTab ? 'true' : 'false' }}" title="{{ \App\Support\VnDate::label($menuDate) }}{{ $isRegisteredDay ? ' · Đã đăng ký' : '' }}">
+                                    <span>{{ $menuDate->isToday() ? 'Hôm nay' : \App\Support\VnDate::short($menuDate) }}</span>
+                                    <strong>{{ $menuDate->format('d/m') }}</strong>
+                                    @if ($isRegisteredDay)
+                                        <small class="menu-day-tab-flag"><i class="bi bi-check2-circle"></i> Đã đăng ký</small>
+                                    @endif
+                                </button>
+                            @endforeach
+                        </div>
 
-                                    <div class="row g-3">
-                                        <div class="col-12">
-                                            <div class="employee-menu-item h-100">
-                                                <div class="employee-menu-item-head">
-                                                    <span class="employee-menu-item-label"><i class="bi bi-sun"></i>Ca trưa</span>
-                                                </div>
-                                                <div class="employee-menu-item-name">{{ $menu->dishes ?: 'Chưa cập nhật món' }}</div>
-                                            </div>
-                                        </div>
+                        @foreach ($menuDays as $menuDay)
+                            @php
+                                $menuDate = $menuDay['date'];
+                                $dateStr = $menuDate->toDateString();
+                                $existingMeal = $menuDay['meal'] && in_array($menuDay['meal']->status, ['registered', 'checked_in', 'no_show'], true) ? $menuDay['meal'] : null;
+                                [$windowStart, $windowEnd] = $menuDay['window'];
+                                $registrationNotOpen = now()->lt($windowStart);
+                            @endphp
+                            <div class="menu-day-panel {{ $dateStr === $activeMenuDate ? '' : 'd-none' }}" data-menu-panel="{{ $dateStr }}">
+                                <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+                                    <div class="d-flex align-items-center gap-2">
+                                        <span class="fw-bold">{{ \App\Support\VnDate::weekday($menuDate) }}, {{ $menuDate->format('d/m/Y') }}</span>
+                                        <span class="badge {{ $menuDay['label_class'] }}">{{ $menuDay['label'] }}</span>
                                     </div>
-
-                                    @if ($menu->note)
-                                        <div class="mt-3 p-2 px-3 rounded-3 bg-light border small text-secondary">
-                                            <i class="bi bi-chat-dots me-1 text-primary"></i><strong>Ghi chú:</strong> {{ $menu->note }}
-                                        </div>
+                                    @if ($existingMeal)
+                                        <button class="btn btn-sm btn-outline-success" type="button" data-bs-toggle="modal" data-bs-target="#meal-detail-{{ $existingMeal->id }}">{{ ['checked_in' => 'Đã check-in', 'no_show' => 'No-show'][$existingMeal->status] ?? 'Đã đăng ký' }} · Xem suất ăn</button>
+                                    @elseif (! $menuDay['is_open'])
+                                        <span class="text-muted small">Không phục vụ{{ $menuDay['closed_reason'] ? ' ('.$menuDay['closed_reason'].')' : '' }}</span>
+                                    @elseif ($menuDay['can_register'])
+                                        <form method="POST" action="{{ route('employee.meals.store') }}">
+                                            @csrf
+                                            <input type="hidden" name="meal_date" value="{{ $dateStr }}">
+                                            <input type="hidden" name="meal_type" value="lunch">
+                                            <button class="btn btn-sm btn-primary" type="submit"><i class="bi bi-calendar-plus me-1"></i>Đăng ký ngày này</button>
+                                        </form>
+                                    @else
+                                        <span class="text-muted small">{{ $registrationNotOpen ? 'Chưa mở đăng ký (mở từ 00:00 ngày '.$windowStart->format('d/m').')' : 'Đã hết hạn đăng ký' }}</span>
                                     @endif
                                 </div>
-                            @endforeach
-                        @else
-                            <div class="portal-empty-state">
-                                <i class="bi bi-calendar2-week"></i>
-                                <strong>Chưa có thực đơn sắp tới</strong>
-                                <span class="small">Thực đơn mới từ bộ phận bếp sẽ hiển thị tại đây.</span>
+
+                                <div class="employee-menu-item h-100">
+                                    <div class="employee-menu-item-head">
+                                        <span class="employee-menu-item-label"><i class="bi bi-sun"></i>Ca trưa</span>
+                                    </div>
+                                    @if ($menuDay['dishes'] !== null)
+                                        <div class="employee-menu-item-name pre-line">{{ $menuDay['dishes'] ?: 'Chưa cập nhật món' }}</div>
+                                        @if ($menuDay['source_date'])
+                                            <div class="small text-muted mt-1">Thực đơn dự phòng lấy từ ngày {{ $menuDay['source_date']->format('d/m/Y') }}.</div>
+                                        @endif
+                                    @elseif ($menuDay['is_open'])
+                                        {{-- S09: hướng dẫn theo trạng thái đăng ký của ngày, không mặc định "vẫn đăng ký được". --}}
+                                        <div class="text-muted">
+                                            @if ($existingMeal)
+                                                Chưa có thực đơn được công bố cho ngày này.
+                                            @elseif ($menuDay['can_register'])
+                                                Chưa có thực đơn được công bố. Bạn vẫn có thể đăng ký suất ăn cho ngày này vì đăng ký không phụ thuộc thực đơn.
+                                            @elseif ($registrationNotOpen)
+                                                Chưa có thực đơn. Ngày này chưa mở đăng ký; bạn có thể đăng ký từ 00:00 ngày {{ $windowStart->format('d/m/Y') }}.
+                                            @else
+                                                Chưa có thực đơn. Đã hết hạn đăng ký ngày này (hạn chót {{ $windowEnd->format('H:i') }} ngày {{ $windowEnd->format('d/m/Y') }}), hiện không thể đăng ký.
+                                            @endif
+                                        </div>
+                                    @else
+                                        <div class="text-muted">Bếp không phục vụ ngày này.</div>
+                                    @endif
+                                </div>
+
                             </div>
-                        @endif
+                        @endforeach
                     </div>
                 </section>
                 @endif
@@ -283,20 +305,23 @@
                         <div class="portal-panel-heading-title">
                             <span class="portal-panel-icon portal-panel-icon--amber"><i class="bi bi-chat-left-text"></i></span>
                             <span>
-                                <strong>Góp ý / khiếu nại suất ăn</strong>
-                                <small>Chỉ gửi được cho ngày ăn đã check-in (trong vòng 3 ngày gần nhất)</small>
+                                <strong>Phản hồi của tôi</strong>
+
                             </span>
                         </div>
-                        <span class="badge rounded-pill text-bg-light border">{{ $complaints->count() }} gần đây</span>
-                        <button class="btn btn-primary" type="button" data-bs-toggle="modal" data-bs-target="#employee-complaint-modal">
-                            <i class="bi bi-plus-lg me-1"></i>Gửi góp ý
+                        <span class="badge rounded-pill text-bg-light border">{{ $complaints->total() }} phản hồi</span>
+                        <button class="btn btn-primary" type="button" data-bs-toggle="modal" data-bs-target="#employee-complaint-modal" @disabled($feedbackEligibleMeals->isEmpty())>
+                            <i class="bi bi-plus-lg me-1"></i>Gửi phản hồi
                         </button>
                     </div>
                     <div class="card-body">
+                        @if ($feedbackEligibleMeals->isEmpty())
+                            <p class="small text-muted">Hiện không có suất ăn nào còn trong thời hạn gửi phản hồi.</p>
+                        @endif
                         <div class="list-filter-bar mb-3 px-0">
                             <div class="flex-grow-1">
-                                <label class="form-label" for="employee_complaint_search">Tìm góp ý</label>
-                                <input class="form-control" id="employee_complaint_search" type="search" maxlength="100" placeholder="Nội dung hoặc loại góp ý" data-filter-control="search">
+                                <label class="form-label" for="employee_complaint_search">Tìm phản hồi</label>
+                                <input class="form-control" id="employee_complaint_search" type="search" maxlength="100" placeholder="Nội dung hoặc phân loại" data-filter-control="search">
                             </div>
                             <div>
                                 <label class="form-label" for="employee_complaint_status">Trạng thái</label>
@@ -312,81 +337,40 @@
                             <article class="employee-notice-item" data-filter-item data-filter-status="{{ $complaint->status }}">
                                 <div class="d-flex justify-content-between align-items-start gap-3">
                                     <div>
-                                        <span class="badge text-bg-light border me-1">{{ $complaint->category }}</span>
+                                        @if ($complaint->category)<span class="badge text-bg-light border me-1">{{ $complaint->category }}</span>@endif
                                         <span class="small text-muted">
-                                            Ngày ăn: {{ $complaint->mealRegistration?->serve_date?->format('d/m/Y') ?: '—' }} · Gửi: {{ optional($complaint->created_at)->format('d/m/Y') }}
+                                            Ngày ăn: {{ $complaint->mealRegistration?->serve_date?->format('d/m/Y') ?: '—' }} · Gửi: {{ optional($complaint->created_at)->format('H:i d/m/Y') }}
                                         </span>
                                     </div>
                                     <span class="badge rounded-pill {{ $complaintStatusClasses[$complaint->status] ?? 'text-bg-secondary' }}">
                                         {{ $complaintStatusLabels[$complaint->status] ?? $complaint->status }}
                                     </span>
                                 </div>
-                                <div class="fw-medium mt-2">{{ $complaint->content }}</div>
+                                <div class="fw-medium mt-2 pre-line">{{ $complaint->content }}</div>
 
                                 @if ($complaint->image_path)
                                     <div class="employee-evidence-thumbs">
                                         <a href="{{ \Illuminate\Support\Facades\Storage::disk('public')->url($complaint->image_path) }}" target="_blank" rel="noopener noreferrer">
-                                            <img src="{{ \Illuminate\Support\Facades\Storage::disk('public')->url($complaint->image_path) }}" alt="Ảnh minh chứng" loading="lazy">
+                                            <img src="{{ \Illuminate\Support\Facades\Storage::disk('public')->url($complaint->image_path) }}" alt="Ảnh đính kèm phản hồi" loading="lazy">
                                         </a>
                                     </div>
                                 @endif
 
                                 @if ($complaint->reply_content)
                                     <div class="complaint-reply-box">
-                                        <strong>Phản hồi bộ phận phụ trách:</strong> {{ $complaint->reply_content }}
+                                        <strong>Câu trả lời</strong>
+                                        <span class="small text-muted">({{ $complaint->replier?->full_name ?: 'Bộ phận phụ trách' }} · {{ $complaint->replied_at?->format('H:i d/m/Y') }})</span>:
+                                        <span class="pre-line">{{ $complaint->reply_content }}</span>
                                     </div>
                                 @endif
                             </article>
                         @empty
                             <div class="portal-empty-state py-3">
                                 <i class="bi bi-chat-square-heart"></i>
-                                <span>Bạn chưa gửi góp ý nào.</span>
+                                <span>Bạn chưa gửi phản hồi nào.</span>
                             </div>
                         @endforelse
-                    </div>
-                    <div class="modal fade" id="employee-complaint-modal" tabindex="-1" aria-labelledby="employee-complaint-title" aria-hidden="true">
-                        <div class="modal-dialog modal-lg">
-                            <div class="modal-content">
-                                <form method="POST" action="{{ route('employee.complaints.store') }}" enctype="multipart/form-data">
-                                    @csrf
-                                    <div class="modal-header">
-                                        <h2 class="modal-title fs-5" id="employee-complaint-title">Gửi góp ý / khiếu nại</h2>
-                                        <button class="btn-close" type="button" data-bs-dismiss="modal" aria-label="Đóng"></button>
-                                    </div>
-                                    <div class="modal-body row g-3">
-                                        <div class="col-md-5">
-                                            <label for="complaint_date" class="form-label">Ngày ăn liên quan</label>
-                                            <select id="complaint_date" name="meal_registration_id" class="form-select" required>
-                                                <option value="">Chọn suất đã nhận</option>
-                                                @foreach ($feedbackEligibleMeals as $eligibleMeal)
-                                                    <option value="{{ $eligibleMeal->id }}" @selected((string) old('meal_registration_id') === (string) $eligibleMeal->id)>{{ $eligibleMeal->serve_date->format('d/m/Y') }} · Ca trưa</option>
-                                                @endforeach
-                                            </select>
-                                        </div>
-                                        <div class="col-md-7">
-                                            <label for="complaint_type" class="form-label">Loại góp ý / khiếu nại</label>
-                                            <select id="complaint_type" name="category" class="form-select" required>
-                                                @foreach (['Chất lượng món ăn', 'Khẩu phần', 'Vệ sinh', 'Thái độ phục vụ', 'Khác'] as $category)
-                                                    <option value="{{ $category }}" @selected(old('category') === $category)>{{ $category }}</option>
-                                                @endforeach
-                                            </select>
-                                        </div>
-                                        <div class="col-12">
-                                            <label for="complaint_content" class="form-label">Nội dung gửi đến bộ phận phụ trách</label>
-                                            <textarea id="complaint_content" name="content" class="form-control" rows="3" placeholder="Mô tả cụ thể vấn đề hoặc đề xuất cải thiện..." required>{{ old('content') }}</textarea>
-                                        </div>
-                                        <div class="col-12">
-                                            <label for="evidence_images" class="form-label">Ảnh minh chứng <span class="text-muted fw-normal">(JPG, PNG, WEBP · tối đa 5 ảnh)</span></label>
-                                            <input id="evidence_images" type="file" name="image" class="form-control" accept="image/jpeg,image/png,image/webp">
-                                        </div>
-                                    </div>
-                                    <div class="modal-footer">
-                                        <button class="btn btn-outline-secondary" type="button" data-bs-dismiss="modal">Hủy</button>
-                                        <button class="btn btn-primary" type="submit"><i class="bi bi-send me-1"></i>Gửi góp ý</button>
-                                    </div>
-                                </form>
-                            </div>
-                        </div>
+                        <div class="mt-3">{{ $complaints->links('pagination::bootstrap-5') }}</div>
                     </div>
                 </section>
                 @endif
@@ -399,8 +383,7 @@
                         <div class="portal-panel-heading-title">
                             <span class="portal-panel-icon"><i class="bi bi-calendar2-check"></i></span>
                             <span>
-                                <strong>Suất ăn sắp tới</strong>
-                                <small>Theo dõi và hủy suất chưa sử dụng</small>
+                                <strong>Suất ăn sắp tới của bạn</strong>
                             </span>
                         </div>
                         <div class="d-flex gap-2 flex-wrap">
@@ -408,7 +391,7 @@
                                 <i class="bi bi-plus-lg me-1"></i>Đăng ký suất ăn
                             </button>
                             <a class="btn btn-sm btn-outline-primary" href="{{ route('employee.meals.history') }}">
-                                <i class="bi bi-clock-history me-1"></i>Nhật ký suất ăn
+                                <i class="bi bi-clock-history me-1"></i>Lịch sử suất ăn
                             </a>
                         </div>
                     </div>
@@ -435,29 +418,16 @@
                             <thead><tr><th>Ngày ăn</th><th>Ca ăn</th><th>Trạng thái</th><th class="text-end">Thao tác</th></tr></thead>
                             <tbody>
                                 @forelse ($meals as $meal)
-                                    <tr data-filter-item data-filter-date="{{ $meal->serve_date->toDateString() }}" data-filter-status="{{ $meal->status }}">
-                                        <td class="fw-semibold">{{ $meal->serve_date->format('d/m/Y') }}</td>
+                                    <tr class="is-clickable-row" data-filter-item data-filter-date="{{ $meal->serve_date->toDateString() }}" data-filter-status="{{ $meal->status }}" data-row-modal="#meal-detail-{{ $meal->id }}" tabindex="0" title="Bấm để xem chi tiết suất ăn">
+                                        <td class="fw-semibold text-nowrap">{{ \App\Support\VnDate::label($meal->serve_date) }}</td>
                                         <td>{{ $mealTypeLabels[$meal->shift] ?? $meal->shift }}</td>
                                         <td><span class="badge rounded-pill {{ $mealStatusClasses[$meal->status] ?? 'text-bg-secondary' }}">{{ $mealStatusLabels[$meal->status] ?? $meal->status }}</span></td>
                                         <td class="text-end">
-                                            @if ($meal->status === 'registered')
-                                                <button class="btn btn-sm btn-outline-primary" type="button" data-bs-toggle="collapse" data-bs-target="#meal-code-{{ $meal->id }}" aria-expanded="false" aria-controls="meal-code-{{ $meal->id }}">Xem QR nhận suất</button>
-                                                <div id="meal-code-{{ $meal->id }}" class="collapse mt-2 text-center" data-meal-qr data-token="{{ $meal->qr_token }}">
-                                                    <canvas class="meal-qr-canvas" role="img" aria-label="Mã QR nhận suất ngày {{ $meal->serve_date->format('d/m/Y') }}"></canvas>
-                                                    <p class="small text-muted mb-1" data-qr-message role="status">Mở QR để xuất trình tại bếp. Chỉ có hiệu lực khi suất chưa được nhận.</p>
-                                                    <code class="d-block text-break">{{ $meal->qr_token }}</code>
-                                                </div>
-                                            @endif
-                                            @if ($meal->status === 'registered' && now()->lt($meal->serve_date->copy()->startOfDay()))
-                                                <form method="POST" action="{{ route('employee.meals.cancel') }}" class="d-inline-flex" onsubmit="return confirm('Bạn có chắc muốn hủy suất ăn này?')">
-                                                    @csrf
-                                                    @method('DELETE')
-                                                    <input type="hidden" name="meal_date" value="{{ $meal->serve_date->toDateString() }}">
-                                                    <input type="hidden" name="meal_type" value="{{ $meal->shift }}">
-                                                    <button class="btn btn-sm btn-outline-danger" type="submit"><i class="bi bi-x-lg me-1"></i>Hủy suất</button>
-                                                </form>
+                                            @include('meals.partials.meal-actions', ['meal' => $meal])
+                                            @if ($feedbackEligibleMeals->contains('id', $meal->id))
+                                                <button class="btn btn-sm btn-outline-primary" type="button" data-bs-toggle="modal" data-bs-target="#employee-complaint-modal" data-feedback-meal-id="{{ $meal->id }}"><i class="bi bi-chat-left-text me-1"></i>Phản hồi</button>
                                             @else
-                                                <span class="text-muted small">—</span>
+                                                <button class="btn btn-sm btn-outline-secondary" type="button" disabled title="Phản hồi khả dụng sau khi check-in và trong thời hạn cho phép"><i class="bi bi-chat-left-text me-1"></i>Phản hồi</button>
                                             @endif
                                         </td>
                                     </tr>
@@ -468,6 +438,7 @@
                         </table>
                     </div>
                 </section>
+                @include('meals.partials.meal-modals', ['modalMeals' => $modalMeals, 'mealDetails' => $mealDetails, 'prefix' => 'meal'])
                 <div class="modal fade" id="meal-registration-modal" tabindex="-1" aria-labelledby="meal-registration-title" aria-hidden="true">
                     <div class="modal-dialog">
                         <div class="modal-content">
@@ -507,7 +478,6 @@
                             <span class="portal-panel-icon"><i class="bi bi-megaphone"></i></span>
                             <span>
                                 <strong>Thông báo & thực đơn mới</strong>
-                                <small>Cập nhật từ quản trị viên và bộ phận bếp</small>
                             </span>
                         </div>
                         <a href="{{ route('notifications.index') }}" class="btn btn-sm btn-outline-primary">Tất cả</a>
@@ -518,7 +488,7 @@
                             <input class="form-control" id="employee_notice_search" type="search" maxlength="100" placeholder="Tiêu đề hoặc nội dung" data-filter-control="search">
                         </div>
                         @foreach ($notifications as $notification)
-                            <article class="employee-notice-item" data-filter-item>
+                            <article class="employee-notice-item" data-filter-item data-notification-detail role="button" tabindex="0" data-title="{{ $notification->title }}" data-message="{{ $notification->message }}" data-created-at="{{ optional($notification->created_at)->format('d/m/Y H:i') }}">
                                 <div class="d-flex justify-content-between align-items-start gap-2 mb-1">
                                     <span class="badge text-bg-primary">Thực đơn</span>
                                     <time class="small text-muted text-nowrap">{{ optional($notification->created_at)->format('d/m/Y') }}</time>
@@ -529,7 +499,7 @@
                         @endforeach
 
                         @forelse ($notices as $notice)
-                            <article class="employee-notice-item" data-filter-item>
+                            <article class="employee-notice-item" data-filter-item data-notification-detail role="button" tabindex="0" data-title="{{ $notice->title }}" data-message="{{ $notice->content }}" data-created-at="{{ optional($notice->created_at)->format('d/m/Y H:i') }}">
                                 <div class="d-flex justify-content-between align-items-start gap-2 mb-1">
                                     <span class="badge text-bg-light border">Thông báo</span>
                                     <time class="small text-muted text-nowrap">{{ optional($notice->created_at)->format('d/m/Y') }}</time>
@@ -551,6 +521,7 @@
             </aside>
         </div>
     </div>
+    @include('meals.partials.feedback-modal')
 @endsection
 
 @push('scripts')
@@ -576,7 +547,7 @@
 </script>
 @endpush
 
-@if ($screen === 'menu')
+@if (in_array($screen, ['menu', 'overview'], true))
     @push('scripts')
         @vite('resources/js/qr.js')
     @endpush

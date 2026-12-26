@@ -3,7 +3,10 @@
 namespace App\Http\Controllers;
 
 use App\Models\Menu;
+use App\Models\MenuChangeRequest;
 use App\Services\DashboardService;
+use App\Services\MealDetailService;
+use App\Services\MenuService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\View\View;
@@ -26,7 +29,27 @@ class DashboardController extends Controller
 
     public function employee(Request $request, DashboardService $service): View
     {
-        return view('dashboard.employee', $service->employee($request->user()) + ['screen' => 'overview']);
+        $filters = $request->validate(['week' => ['nullable', 'date_format:Y-m-d']]);
+
+        return $this->employeeView($service->employee($request->user(), null, null, $filters['week'] ?? null), 'overview');
+    }
+
+    /** Gắn dữ liệu hộp thoại "Chi tiết suất ăn" / "Mã QR nhận suất" cho các suất hiện trên màn hình. */
+    private function employeeView(array $data, string $screen): View
+    {
+        $modalMeals = collect();
+        if ($screen === 'menu') {
+            $modalMeals = $data['meals']->concat($data['menuDays']->pluck('meal'));
+        } elseif ($screen === 'overview') {
+            $modalMeals = $data['overviewDays']->pluck('meal');
+        }
+        $modalMeals = $modalMeals->filter()->unique('id')->values();
+
+        return view('dashboard.employee', $data + [
+            'screen' => $screen,
+            'modalMeals' => $modalMeals,
+            'mealDetails' => app(MealDetailService::class)->forMeals($modalMeals),
+        ]);
     }
 
     public function employeeScreen(Request $request, DashboardService $service, string $screen): View|RedirectResponse
@@ -49,7 +72,7 @@ class DashboardController extends Controller
         $selectedDate = $screen === 'menu' ? ($filters['date'] ?? null) : null;
         $selectedWeek = $screen === 'menu' ? ($filters['week'] ?? null) : null;
 
-        return view('dashboard.employee', $service->employee($request->user(), $selectedDate, $selectedWeek) + ['screen' => $screen]);
+        return $this->employeeView($service->employee($request->user(), $selectedDate, $selectedWeek), $screen);
     }
 
     public function kitchen(DashboardService $service): View
@@ -57,28 +80,30 @@ class DashboardController extends Controller
         return view('dashboard.kitchen', $service->kitchen() + ['screen' => 'overview']);
     }
 
-    public function kitchenScreen(Request $request, DashboardService $service, string $screen): View|RedirectResponse
+    public function kitchenScreen(Request $request, DashboardService $service, MenuService $menuService, string $screen): View|RedirectResponse
     {
         if ($screen === 'no-shows') {
             return redirect()->route('kitchen.screens.show', ['screen' => 'attendance', 'status' => 'no_show']);
+        }
+        if ($screen === 'recent-menus') {
+            // "Thực đơn gần đây" đã gộp vào trang Thực đơn; giữ đường dẫn cũ để liên kết/thông báo cũ vẫn mở đúng trang.
+            return redirect()->route('kitchen.screens.show', ['screen' => 'menu', ...$request->only(['status', 'date_from', 'date_to', 'sort', 'page'])]);
         }
         if ($screen === 'attendance') {
             $request->validate(['status' => ['nullable', 'in:all,registered,checked_in,no_show']]);
         }
         $data = $service->kitchen() + ['screen' => $screen];
 
-        if (in_array($screen, ['menu', 'recent-menus'], true)) {
+        if ($screen === 'menu') {
             $filters = $request->validate([
                 'status' => ['nullable', 'in:draft,pending,approved,rejected,expired'],
                 'date_from' => ['nullable', 'date_format:Y-m-d'],
                 'date_to' => ['nullable', 'date_format:Y-m-d', $request->filled('date_from') ? 'after_or_equal:date_from' : 'nullable'],
-                'sort' => ['nullable', 'in:date_desc,date_asc,cost_asc,cost_desc'],
+                'sort' => ['nullable', 'in:date_desc,date_asc'],
                 'page' => ['nullable', 'integer', 'min:1'],
             ]);
             [$column, $direction] = match ($filters['sort'] ?? 'date_desc') {
                 'date_asc' => ['serve_date', 'asc'],
-                'cost_asc' => ['estimated_cost', 'asc'],
-                'cost_desc' => ['estimated_cost', 'desc'],
                 default => ['serve_date', 'desc'],
             };
             $query = Menu::query();
@@ -91,14 +116,32 @@ class DashboardController extends Controller
             if (! empty($filters['date_to'])) {
                 $query->whereDate('serve_date', '<=', $filters['date_to']);
             }
-            $data['menus'] = $query->orderBy($column, $direction)->orderBy('id')->paginate(10)->withQueryString();
+            $data['menus'] = $query->with(['changeRequests' => fn ($q) => $q->latest()])->orderBy($column, $direction)->orderBy('id')->paginate(20)->withQueryString();
+            $data['menuService'] = $menuService;
+            $data['changeRequestStatusLabels'] = MenuChangeRequest::STATUS_LABELS;
+            $data['creationWindow'] = $menuService->creationWindow();
+            // Hộp thoại xác nhận gửi duyệt mở sẵn cho các ngày vừa lưu ("Lưu và gửi duyệt", "Gửi duyệt" khi sửa).
+            $confirmDates = array_values(array_filter((array) session('menu_confirm_dates', []), 'is_string'));
+            $data['confirmMenus'] = $confirmDates === [] ? collect() : Menu::query()
+                ->where(function ($query) use ($confirmDates): void {
+                    foreach ($confirmDates as $confirmDate) {
+                        $query->orWhereDate('serve_date', $confirmDate);
+                    }
+                })->orderBy('serve_date')->get();
         }
 
+        $data['editMenu'] = null;
         if ($screen === 'menu' && $request->filled('edit_date')) {
             $request->validate(['edit_date' => ['required', 'date_format:Y-m-d']]);
-            $data['editMenu'] = Menu::whereDate('serve_date', $request->query('edit_date'))->firstOrFail();
-        } else {
-            $data['editMenu'] = null;
+            $editMenu = Menu::whereDate('serve_date', $request->query('edit_date'))->first();
+            if (! $editMenu) {
+                return redirect()->route('kitchen.screens.show', 'menu')->with('warning', 'Không tìm thấy thực đơn cần chỉnh sửa.');
+            }
+            // UC-3.3 Luồng con 1: không mở biểu mẫu sửa khi thực đơn không còn được phép chỉnh sửa.
+            if ($blocked = $menuService->editBlockReason($editMenu)) {
+                return redirect()->route('kitchen.screens.show', 'menu')->with('warning', $blocked);
+            }
+            $data['editMenu'] = $editMenu;
         }
 
         return view('dashboard.kitchen', $data);
@@ -107,10 +150,5 @@ class DashboardController extends Controller
     public function admin(DashboardService $service): View
     {
         return view('dashboard.admin', $service->admin() + ['screen' => 'overview']);
-    }
-
-    public function adminScreen(DashboardService $service, string $screen): View
-    {
-        return view('dashboard.admin', $service->admin() + ['screen' => $screen]);
     }
 }

@@ -38,10 +38,10 @@
         <div class="collapse navbar-collapse" id="appTopbar">
             <div class="navbar-nav ms-auto align-items-lg-center gap-lg-2">
                 @auth
-                    @if ($currentUser->hasRole('admin'))
-                        <span class="role-chip role-chip--admin"><i class="bi bi-shield-check me-1"></i>Quản trị</span>
+                    @if ($currentUser->hasRole('admin', 'admin_limited'))
+                        <span class="role-chip role-chip--admin"><i class="bi bi-shield-check me-1"></i>Admin + Nhân viên</span>
                     @elseif ($currentUser->hasRole('kitchen_staff'))
-                        <span class="role-chip role-chip--kitchen"><i class="bi bi-fire me-1"></i>Nhân viên bếp</span>
+                        <span class="role-chip role-chip--kitchen"><i class="bi bi-fire me-1"></i>Bếp + Nhân viên</span>
                     @else
                         <span class="role-chip role-chip--employee"><i class="bi bi-person-badge me-1"></i>Nhân viên</span>
                     @endif
@@ -67,7 +67,7 @@
                             </div>
                         </div>
                     @endif
-                    @if ($currentUser->hasRole('admin', 'kitchen_staff'))
+                    @if (! $currentUser->usesInitialPassword())
                         <a class="nav-link header-profile-link {{ request()->routeIs('profile.*') ? 'active fw-semibold text-primary' : '' }}" href="{{ route('profile.edit') }}"><i class="bi bi-person-circle me-1"></i>Hồ sơ</a>
                     @endif
                     <div class="dropdown header-notifications">
@@ -82,7 +82,7 @@
                                     <form method="POST" action="{{ route('notifications.open') }}" class="header-notification-item-form">
                                         @csrf
                                         <input type="hidden" name="notification_id" value="{{ $notification['id'] }}">
-                                        <button type="submit" class="header-notification-item {{ $notification['is_read'] ? '' : 'is-unread' }}">
+                                        <button type="submit" class="header-notification-item {{ $notification['is_read'] ? '' : 'is-unread' }}" data-notification-detail data-read-url="{{ route('notifications.read') }}" data-title="{{ $notification['title'] }}" data-message="{{ $notification['message'] }}" data-created-at="{{ $notification['created_at']?->format('d/m/Y H:i') }}">
                                             <span class="header-notification-item-icon"><i class="bi {{ $notification['icon'] }}"></i></span>
                                             <span class="header-notification-item-copy">
                                                 <strong>{{ $notification['title'] }}</strong>
@@ -113,14 +113,18 @@
 </nav>
 
 @php
-    $hasSidebar = (bool) $currentUser;
-    $sidebarRole = $currentUser?->hasRole('admin', 'admin_limited')
+    $hasSidebar = (bool) $currentUser && ! $currentUser->usesInitialPassword();
+    $managementRole = $currentUser?->hasRole('admin', 'admin_limited')
         ? 'admin'
-        : ($currentUser?->hasRole('kitchen_staff') ? 'kitchen' : 'employee');
+        : ($currentUser?->hasRole('kitchen_staff') ? 'kitchen' : null);
+    // Bếp/Admin đang dùng giao diện nhân viên (trang nhân viên, hoặc trang dùng chung sau khi đã chuyển sang).
+    $employeeInterface = $managementRole !== null && (request()->routeIs('employee.*')
+        || (! request()->routeIs('admin.*', 'kitchen.*') && session('interface_mode') === 'employee'));
+    $sidebarRole = $managementRole === null || $employeeInterface ? 'employee' : $managementRole;
     $sidebarTitle = match ($sidebarRole) {
         'admin' => 'Menu quản trị',
         'kitchen' => 'Vận hành bếp',
-        default => 'Cổng nhân viên',
+        default => $managementRole ? 'Giao diện nhân viên' : 'Cổng nhân viên',
     };
     $sidebarSubtitle = match ($sidebarRole) {
         'admin' => 'Quản lý hệ thống CPC1',
@@ -154,42 +158,7 @@
                     <i class="bi bi-chevron-bar-left"></i>
                 </button>
             </div>
-            <nav class="nav flex-column">
-                @if ($sidebarRole === 'admin')
-                    <a class="nav-link {{ request()->routeIs('admin.dashboard') ? 'active' : '' }}" href="{{ route('admin.dashboard') }}" title="Tổng quan"><i class="bi bi-grid-1x2"></i><span class="app-sidebar-label">Tổng quan</span></a>
-                    <span class="app-sidebar-group-label">Vận hành</span>
-                    <a class="nav-link {{ request()->routeIs('admin.users.*') ? 'active' : '' }}" href="{{ route('admin.users.index') }}" title="Quản lý tài khoản"><i class="bi bi-people"></i><span class="app-sidebar-label">Quản lý tài khoản</span></a>
-                    <a class="nav-link {{ request()->routeIs('admin.menu-approvals') ? 'active' : '' }}" href="{{ route('admin.menu-approvals') }}" title="Duyệt thực đơn"><i class="bi bi-calendar2-check"></i><span class="app-sidebar-label">Duyệt thực đơn</span></a>
-                    <a class="nav-link {{ request()->routeIs('admin.reports.*') ? 'active' : '' }}" href="{{ route('admin.reports.index') }}" title="Báo cáo suất ăn"><i class="bi bi-bar-chart"></i><span class="app-sidebar-label">Báo cáo suất ăn</span></a>
-                    <a class="nav-link {{ request()->routeIs('admin.complaints.*') ? 'active' : '' }}" href="{{ route('admin.complaints.index') }}" title="Khiếu nại"><i class="bi bi-chat-square-text"></i><span class="app-sidebar-label">Khiếu nại</span></a>
-                    <span class="app-sidebar-group-label">Thiết lập</span>
-                    <a class="nav-link {{ request()->routeIs('admin.notices.*') ? 'active' : '' }}" href="{{ route('admin.notices.index') }}" title="Thông báo"><i class="bi bi-megaphone"></i><span class="app-sidebar-label">Thông báo</span></a>
-                    <a class="nav-link {{ request()->routeIs('admin.permissions.*') ? 'active' : '' }}" href="{{ route('admin.permissions.index') }}" title="Phân quyền"><i class="bi bi-shield-lock"></i><span class="app-sidebar-label">Phân quyền</span></a>
-                @elseif ($sidebarRole === 'kitchen')
-                    <a class="nav-link {{ request()->routeIs('kitchen.dashboard') ? 'active' : '' }}" href="{{ route('kitchen.dashboard') }}" title="Tổng quan"><i class="bi bi-grid-1x2"></i><span class="app-sidebar-label">Tổng quan</span></a>
-                    <span class="app-sidebar-group-label">Phục vụ trong ngày</span>
-                    <a class="nav-link {{ request()->route('screen') === 'checkin' ? 'active' : '' }}" href="{{ route('kitchen.screens.show', 'checkin') }}" title="Check-in suất ăn"><i class="bi bi-upc-scan"></i><span class="app-sidebar-label">Check-in suất ăn</span></a>
-                    <a class="nav-link {{ request()->route('screen') === 'attendance' ? 'active' : '' }}" href="{{ route('kitchen.screens.show', 'attendance') }}" title="Danh sách suất ăn"><i class="bi bi-list-check"></i><span class="app-sidebar-label">Danh sách suất ăn</span></a>
-                    <span class="app-sidebar-group-label">Thực đơn</span>
-                    <a class="nav-link {{ request()->route('screen') === 'menu' ? 'active' : '' }}" href="{{ route('kitchen.screens.show', 'menu') }}" title="Quản lý thực đơn"><i class="bi bi-journal-plus"></i><span class="app-sidebar-label">Tạo thực đơn</span></a>
-                    <a class="nav-link {{ request()->route('screen') === 'recent-menus' ? 'active' : '' }}" href="{{ route('kitchen.screens.show', 'recent-menus') }}" title="Thực đơn gần đây"><i class="bi bi-journals"></i><span class="app-sidebar-label">Thực đơn gần đây</span></a>
-                    <a class="nav-link {{ request()->routeIs('kitchen.feedbacks.*') ? 'active' : '' }}" href="{{ route('kitchen.feedbacks.index') }}" title="Phản hồi nhân viên"><i class="bi bi-chat-left-text"></i><span class="app-sidebar-label">Phản hồi nhân viên</span></a>
-                    <span class="app-sidebar-group-label">Cá nhân</span>
-                    <a class="nav-link {{ request()->routeIs('notifications.*') ? 'active' : '' }}" href="{{ route('notifications.index') }}" title="Thông báo"><i class="bi bi-bell"></i><span class="app-sidebar-label">Thông báo</span></a>
-                    <a class="nav-link {{ request()->routeIs('profile.*') ? 'active' : '' }}" href="{{ route('profile.edit') }}" title="Hồ sơ"><i class="bi bi-person-circle"></i><span class="app-sidebar-label">Hồ sơ</span></a>
-                @else
-                    <a class="nav-link {{ request()->routeIs('employee.dashboard') ? 'active' : '' }}" href="{{ route('employee.dashboard') }}" title="Tổng quan"><i class="bi bi-grid-1x2"></i><span class="app-sidebar-label">Tổng quan</span></a>
-                    <a class="nav-link {{ request()->routeIs('profile.*') ? 'active' : '' }}" href="{{ route('profile.edit') }}" title="Hồ sơ của tôi"><i class="bi bi-person-vcard"></i><span class="app-sidebar-label">Hồ sơ của tôi</span></a>
-                    <span class="app-sidebar-group-label">Suất ăn</span>
-                    <a class="nav-link {{ in_array(request()->route('screen'), ['menu', 'registration'], true) ? 'active' : '' }}" href="{{ route('employee.screens.show', 'menu') }}" title="Thực đơn và đăng ký suất ăn"><i class="bi bi-journal-richtext"></i><span class="app-sidebar-label">Thực đơn</span></a>
-                    <a class="nav-link {{ request()->routeIs('employee.transfers.*') || request()->routeIs('employee.waitlist.*') || request()->route('screen') === 'transfers' ? 'active' : '' }}" href="{{ route('employee.transfers.index') }}" title="Nhượng suất ăn"><i class="bi bi-arrow-left-right"></i><span class="app-sidebar-label">Nhượng suất & chờ</span></a>
-                    <a class="nav-link {{ request()->routeIs('employee.meals.history') ? 'active' : '' }}" href="{{ route('employee.meals.history') }}" title="Nhật ký suất ăn"><i class="bi bi-clock-history"></i><span class="app-sidebar-label">Nhật ký suất ăn</span></a>
-                    <span class="app-sidebar-group-label">Thông tin & hỗ trợ</span>
-                    <a class="nav-link {{ request()->route('screen') === 'notices' ? 'active' : '' }}" href="{{ route('employee.screens.show', 'notices') }}" title="Thông báo"><i class="bi bi-megaphone"></i><span class="app-sidebar-label">Thông báo bảng tin</span></a>
-                    <a class="nav-link {{ request()->routeIs('notifications.*') ? 'active' : '' }}" href="{{ route('notifications.index') }}" title="Hộp thông báo"><i class="bi bi-bell"></i><span class="app-sidebar-label">Hộp thông báo</span></a>
-                    <a class="nav-link employee-sidebar-complaints {{ request()->route('screen') === 'complaints' ? 'active' : '' }}" href="{{ route('employee.screens.show', 'complaints') }}" title="Góp ý / khiếu nại"><i class="bi bi-chat-left-text"></i><span class="app-sidebar-label">Góp ý / khiếu nại</span></a>
-                @endif
-            </nav>
+            @include('layouts.partials.sidebar-nav')
         </aside>
     @endif
 
@@ -203,10 +172,31 @@
     </main>
 </div>
 <footer class="app-footer">QLBA CPC1 · Hệ thống quản lý bếp ăn</footer>
+<div class="modal fade" id="notification-detail-modal" tabindex="-1" aria-labelledby="notification-detail-title" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h2 class="modal-title fs-5" id="notification-detail-title" data-notification-title></h2>
+                <button class="btn-close" type="button" data-bs-dismiss="modal" aria-label="Đóng"></button>
+            </div>
+            <div class="modal-body">
+                <time class="small text-muted d-block mb-3" data-notification-date></time>
+                <div class="pre-line" data-notification-message></div>
+            </div>
+            <div class="modal-footer">
+                <button class="btn btn-outline-secondary" type="button" data-bs-dismiss="modal">Đóng</button>
+                <button class="btn btn-primary" type="button" data-notification-open hidden>Mở nội dung liên quan</button>
+            </div>
+        </div>
+    </div>
+</div>
 @include('layouts.toasts')
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
 <script src="{{ asset('js/toasts.js') }}?v={{ filemtime(public_path('js/toasts.js')) }}" defer></script>
 <script src="{{ asset('js/app.js') }}?v={{ filemtime(public_path('js/app.js')) }}" defer></script>
+<script src="{{ asset('js/forms.js') }}?v={{ filemtime(public_path('js/forms.js')) }}" defer></script>
+<script src="{{ asset('js/confirmations.js') }}?v={{ filemtime(public_path('js/confirmations.js')) }}" defer></script>
+<script src="{{ asset('js/notification-details.js') }}?v={{ filemtime(public_path('js/notification-details.js')) }}" defer></script>
 @stack('scripts')
 </body>
 </html>
