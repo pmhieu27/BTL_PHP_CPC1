@@ -8,9 +8,13 @@
 - [2. Yêu cầu](#2-yêu-cầu)
 - [3. Cài đặt và chạy](#3-cài-đặt-và-chạy)
     - [Tạo tài khoản quản trị đầu tiên](#tạo-tài-khoản-quản-trị-đầu-tiên)
+    - [Cấu hình email](#cấu-hình-email)
+    - [Chạy trong các lần tiếp theo](#chạy-trong-các-lần-tiếp-theo)
     - [Chạy trong các lần tiếp theo](#chạy-trong-các-lần-tiếp-theo)
 - [4. Hướng dẫn sử dụng](#4-hướng-dẫn-sử-dụng)
 - [5. Cấu trúc thư mục](#5-cấu-trúc-thư-mục)
+    - [Thư mục chính](#thư-mục-chính)
+    - [Mô hình MVC](#mô-hình-mvc)
 - [6. Kiểm thử](#6-kiểm-thử)
 - [7. Lỗi thường gặp](#7-lỗi-thường-gặp)
 
@@ -131,12 +135,32 @@ Mở terminal khác trong thư mục dự án và chạy `php artisan tinker`. T
 
 Gõ `exit` để thoát. Đăng nhập bằng tài khoản vừa tạo để thêm tài khoản Bếp và Nhân viên. Seeder mặc định chỉ tạo một tài khoản nhân viên thử nghiệm.
 
+### Cấu hình email
+
+Ứng dụng dùng email để gửi thông tin tài khoản mới và mã OTP khi đổi hoặc đặt lại mật khẩu. Hệ thống gửi OTP đến **email cá nhân** lưu trong hồ sơ, còn **email doanh nghiệp** dùng để đăng nhập.
+
+**Thử trên máy local:** Giữ `MAIL_MAILER=log` trong `.env`. Laravel ghi nội dung email vào `storage/logs/laravel.log` để bạn kiểm tra mà không cần tài khoản SMTP.
+
+**Gửi email thật qua Gmail:** Dùng một tài khoản Gmail gửi thư. Bật xác minh hai bước và tạo [mật khẩu ứng dụng](https://support.google.com/accounts/answer/185833) nếu tài khoản hỗ trợ. Dùng mật khẩu ứng dụng cho `MAIL_PASSWORD`. Gmail dùng `smtp.gmail.com` qua cổng `587` với STARTTLS. [Thông số SMTP của Gmail](https://support.google.com/mail/answer/7104828)
+
+```dotenv
+MAIL_MAILER=smtp
+MAIL_SCHEME=smtp
+MAIL_HOST=smtp.gmail.com
+MAIL_PORT=587
+MAIL_USERNAME=ten-gui@gmail.com
+MAIL_PASSWORD=mat_khau_ung_dung
+MAIL_FROM_ADDRESS=ten-gui@gmail.com
+MAIL_FROM_NAME="${APP_NAME}"
+```
+
+Chạy `php artisan config:clear` sau khi sửa `.env`. Để kiểm tra, mở **Quên mật khẩu**, nhập đúng cả email doanh nghiệp và email cá nhân của một tài khoản đang hoạt động, rồi xem hộp thư đến hoặc thư rác. Nếu chưa nhận được, xem lỗi gửi thư trong `storage/logs/laravel.log`. Lưu thông tin SMTP trong `.env` local hoặc phần biến môi trường của máy chủ.
+
 ### Chạy trong các lần tiếp theo
 
 - Bật MySQL/MariaDB và chạy `php artisan serve --host=127.0.0.1 --port=8000`. Mở lại địa chỉ trên trình duyệt và đăng nhập bằng tài khoản đã tạo. Khi chỉnh giao diện, dùng `npm run dev` trong terminal riêng hoặc chạy lại `npm run build`.
 - Sau khi lấy code mới, chạy `composer install`, `npm ci`, `php artisan config:clear`, `php artisan migrate`, `npm run build` và `php artisan view:clear`. Với database cũ chưa chuyển sang schema mới, xem [hướng dẫn nâng cấp](MIGRATION.md) trước.
 - Dùng `php artisan schedule:work` nếu muốn tác vụ đánh dấu No-show chạy định kỳ khi không có người mở trang.
-- Với `MAIL_MAILER=log`, email thử nghiệm được ghi vào `storage/logs/laravel.log`. Cấu hình SMTP để gửi email thật.
 - Khi công khai demo, dùng HTTPS, `APP_ENV=production`, `APP_DEBUG=false` và trỏ web server đến thư mục `public/`.
 
 ## 4. Hướng dẫn sử dụng
@@ -149,13 +173,36 @@ Gõ `exit` để thoát. Đăng nhập bằng tài khoản vừa tạo để th�
 
 ## 5. Cấu trúc thư mục
 
-- `app/` chứa controller, model Eloquent và các service nghiệp vụ.
-- `database/schema/` chứa file SQL cài đặt MySQL/MariaDB và schema SQLite dành cho kiểm thử.
-- `resources/` chứa giao diện Blade, CSS và JavaScript.
-- `routes/` chứa route web và lịch tác vụ.
-- `tests/` chứa các kiểm thử nghiệp vụ.
+### Thư mục chính
 
-Tài liệu đi kèm gồm [ERD của 19 bảng nghiệp vụ](ERD.md) và [ghi chú về schema](MIGRATION.md).
+```text
+app/
+├── Http/Controllers/   # Controller nhận và điều phối yêu cầu
+├── Http/Requests/      # Kiểm tra dữ liệu đầu vào
+├── Models/             # Model Eloquent và quan hệ dữ liệu
+├── Services/           # Quy tắc nghiệp vụ, gồm xác minh OTP
+└── Mail/               # Định nghĩa các email của ứng dụng
+config/mail.php         # Đọc cấu hình gửi email từ .env
+database/schema/        # Schema MySQL/MariaDB và SQLite kiểm thử
+resources/views/        # Giao diện Blade và mẫu email
+routes/                 # Route web và lịch tác vụ
+tests/                  # Kiểm thử nghiệp vụ
+```
+
+Xem thêm [ERD của 19 bảng nghiệp vụ](ERD.md) và [ghi chú về schema](MIGRATION.md).
+
+### Mô hình MVC
+
+Dự án dùng **Laravel MVC**, với lớp **Service** để tổ chức các quy tắc nghiệp vụ dùng chung.
+
+| Thành phần | Vị trí | Vai trò |
+| --- | --- | --- |
+| **Model** | `app/Models/` | Ánh xạ bảng và quan hệ bằng Eloquent. Ví dụ, `MealRegistration` liên kết suất ăn với nhân viên, bản ghi check-in và giao dịch nhượng. |
+| **View** | `resources/views/` | Dùng Blade để hiển thị dữ liệu và biểu mẫu cho Nhân viên, Bếp và Quản trị viên. |
+| **Controller** | `app/Http/Controllers/` | Tiếp nhận yêu cầu đã qua route và middleware, gọi service, rồi trả về trang Blade, chuyển hướng hoặc JSON tùy thao tác. |
+| **Service** | `app/Services/` | Xử lý quy tắc nghiệp vụ như hạn đăng ký, nhượng suất, check-in và tổng hợp báo cáo. |
+
+Ví dụ, khi nhân viên đăng ký suất, route `employee.meals.store` kiểm tra quyền. `MealRegistrationRequest` kiểm tra dữ liệu gửi lên, rồi `MealController` gọi `MealRegistrationService` để kiểm tra điều kiện và lưu suất qua Eloquent vào MySQL. Controller chuyển người dùng về trang trước kèm thông báo kết quả.
 
 ## 6. Kiểm thử
 
